@@ -1,0 +1,52 @@
+{% extends "home.html" %}
+{% load static %}
+
+{% block content %}
+<div class="container" style="max-width: 1000px; margin: 2rem auto;">
+  <div style="display:flex; justify-content: space-between; align-items:center;">
+    <h2>Véhicules</h2>
+    <a href="{% url 'vehicles:create' %}" class="btn btn-primary">Ajouter</a>
+  </div>
+  <div style="margin-top: 1rem;">
+    {% if vehicles %}
+      <table class="table" style="width:100%;">
+        <thead>
+          <tr>
+            <th>Immatriculation</th>
+            <th>Marque</th>
+            <th>Modèle</th>
+            <th>Année</th>
+            <th>Kilométrage</th>
+            <th>Prix (€)</th>
+            <th>Statut</th>
+            <th>Client</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in vehicles %}
+          <tr>
+            <td>{{ v.registration_number }}</td>
+            <td>{{ v.make }}</td>
+            <td>{{ v.model }}</td>
+            <td>{{ v.year }}</td>
+            <td>{{ v.mileage_km|floatformat:0 }}</td>
+            <td>{{ v.price_eur }}</td>
+            <td>{{ v.get_status_display }}</td>
+            <td>{% if v.client %}{{ v.client.full_name }}{% else %}-{% endif %}</td>
+            <td style="text-align:right; white-space:nowrap;">
+              <a class="btn btn-sm" href="{% url 'vehicles:update' v.pk %}">Modifier</a>
+              <a class="btn btn-sm" href="{% url 'vehicles:delete' v.pk %}">Supprimer</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p>Aucun véhicule pour le moment.</p>
+    {% endif %}
+  </div>
+ </div>
+{% endblock %}
+
+

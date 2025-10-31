@@ -1,0 +1,23 @@
+{% extends "home.html" %}
+
+{% block content %}
+<div class="container" style="max-width: 640px; margin: 2rem auto;">
+  <h2 style="margin-bottom:1rem;">{{ view.object|default_if_none:'Nouveau véhicule' }}</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <input type="hidden" name="next" value="{{ request.path }}" />
+    <p>
+      Pas de client ?
+      <a href="{% url 'vehicles:client_create' %}?next={{ request.path }}">Créer un nouveau client</a>
+      (le formulaire s'ouvrira dans la même fenêtre)
+    </p>
+    <div style="display:flex; gap:.5rem;">
+      <button type="submit" class="btn btn-primary">Enregistrer</button>
+      <a href="{% url 'vehicles:list' %}" class="btn">Annuler</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+

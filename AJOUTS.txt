@@ -1,0 +1,572 @@
+PROJET: Garage Automobile (BC3BB1)
+
+Ce fichier décrit les ajouts réalisés par rapport au squelette d'authentification initial.
+
+1) Nouvelle application: vehicles
+   - Dossier: vehicles/
+   - Modèles:
+     * Client (Nom complet, Email, Téléphone)
+     * Vehicle (Immatriculation unique, Marque, Modèle, Année, Kilométrage (km), Prix (€), Statut, Client optionnel)
+   - Admin:
+     * Enregistrement de Vehicle et Client, colonnes utiles, filtres, recherche
+   - Vues (protégées par login):
+     * Liste (ListView)
+     * Création (CreateView)
+     * Édition (UpdateView)
+     * Suppression (DeleteView)
+   - URLs:
+     * Inclus sous /vehicles/ avec noms: vehicles:list | vehicles:create | vehicles:update | vehicles:delete
+   - Templates:
+     * templates/vehicles/list.html
+     * templates/vehicles/form.html
+     * templates/vehicles/confirm_delete.html
+
+2) Intégration navigation
+   - Ajout d'un lien "Véhicules" dans l'en-tête du layout templates/home.html
+   - Le layout expose désormais un bloc `{% block content %}` pour être étendu par les pages.
+
+3) Paramètres i18n
+   - garage_site/settings.py:
+     * LANGUAGE_CODE: fr-fr
+     * TIME_ZONE: Europe/Paris
+
+4) Commande de seed (données de démonstration)
+   - Commande: `python manage.py seed_demo --vehicles 15`
+   - Crée quelques clients de démo et N véhicules (marques/modèles plausibles, immatriculations synthétiques).
+
+5) Routes projet
+   - garage_site/urls.py inclut:
+     * path("vehicles/", include("vehicles.urls"))
+
+6) Ce qu'il faut exécuter après clonage (PowerShell / Windows)
+   - Créer/activer l'env et installer les deps (si pas déjà fait):
+     python -m venv .venv
+     .venv\Scripts\Activate.ps1
+     pip install -r requirements.txt
+   - Créer la base/migrer:
+     python manage.py makemigrations vehicles
+     python manage.py migrate
+   - (Optionnel) Remplir la base avec des données de démo:
+     python manage.py seed_demo --vehicles 15
+   - Lancer le serveur:
+     python manage.py runserver 0.0.0.0:8000
+   - Accès:
+     * Liste des véhicules: http://127.0.0.1:8000/vehicles/
+     * Authentification:   http://127.0.0.1:8000/accounts/login/
+     * Admin Django:        http://127.0.0.1:8000/admin/
+
+Notes:
+- Le champ Client d'un véhicule est optionnel.
+- L'immatriculation est unique et sert d'identifiant lisible en liste/admin.
+- Les libellés des champs et statuts sont en français.
+
+
+==== EXTRATS DE CODE AJOUTÉS (avec explications) ====
+
+[A] Modèles — vehicles/models.py
+- Déclare le client et enrichit le véhicule (immatriculation, relation client, libellés FR).
+
+    class Client(models.Model):
+        full_name = models.CharField("Nom complet", max_length=150)
+        email = models.EmailField("Email", blank=True)
+        phone = models.CharField("Téléphone", max_length=30, blank=True)
+        ...
+
+    class Vehicle(models.Model):
+        registration_number = models.CharField("Immatriculation", max_length=20, unique=True,
+            help_text="Plaque d'immatriculation ou numéro d'identification")
+        make = models.CharField("Marque", max_length=100)
+        model = models.CharField("Modèle", max_length=100)
+        year = models.PositiveIntegerField("Année")
+        mileage_km = models.PositiveIntegerField("Kilométrage (km)", default=0)
+        price_eur = models.DecimalField("Prix (€)", max_digits=10, decimal_places=2)
+        status = models.CharField("Statut", max_length=20,
+            choices=[("available","Disponible"),("sold","Vendu"),("maintenance","En maintenance")],
+            default="available")
+        client = models.ForeignKey(Client, null=True, blank=True, on_delete=models.SET_NULL, related_name="vehicles")
+        ...
+
+[B] Administration — vehicles/admin.py
+- Enregistre Vehicle et Client + colonnes utiles.
+
+    @admin.register(Vehicle)
+    class VehicleAdmin(admin.ModelAdmin):
+        list_display = ("registration_number","make","model","year","mileage_km","price_eur","status","client")
+        list_filter = ("status","year")
+        search_fields = ("registration_number","make","model")
+
+    @admin.register(Client)
+    class ClientAdmin(admin.ModelAdmin):
+        list_display = ("full_name","email","phone")
+        search_fields = ("full_name","email","phone")
+
+[C] Vues — vehicles/views.py
+- CRUD Véhicule protégées par login + création rapide de client avec retour `next`.
+
+    class VehicleListView(LoginRequiredMixin, ListView):
+        model = Vehicle
+        template_name = "vehicles/list.html"
+
+    class VehicleCreateView(LoginRequiredMixin, CreateView):
+        model = Vehicle
+        fields = ["registration_number","make","model","year","mileage_km","price_eur","status","client"]
+        template_name = "vehicles/form.html"
+        success_url = reverse_lazy("vehicles:list")
+
+    class VehicleUpdateView(LoginRequiredMixin, UpdateView):
+        ... (mêmes fields) ...
+
+    class VehicleDeleteView(LoginRequiredMixin, DeleteView):
+        template_name = "vehicles/confirm_delete.html"
+        success_url = reverse_lazy("vehicles:list")
+
+    class ClientCreateView(LoginRequiredMixin, CreateView):
+        model = Client
+        fields = ["full_name","email","phone"]
+        template_name = "clients/form.html"
+        def get_success_url(self):
+            return self.request.GET.get("next") or self.request.POST.get("next") or str(reverse_lazy("vehicles:create"))
+        def get_context_data(self, **kwargs):
+            ctx = super().get_context_data(**kwargs)
+            ctx["next"] = self.request.GET.get("next") or self.request.POST.get("next") or ""
+            return ctx
+
+[D] Routes — vehicles/urls.py
+- Expose liste/création/édition/suppression + création client.
+
+    urlpatterns = [
+        path("", views.VehicleListView.as_view(), name="list"),
+        path("new/", views.VehicleCreateView.as_view(), name="create"),
+        path("<int:pk>/edit/", views.VehicleUpdateView.as_view(), name="update"),
+        path("<int:pk>/delete/", views.VehicleDeleteView.as_view(), name="delete"),
+        path("clients/new/", views.ClientCreateView.as_view(), name="client_create"),
+    ]
+
+[E] Intégration au projet — garage_site/urls.py et settings.py
+- Inclusion des routes et francisation.
+
+    # garage_site/urls.py
+    path("vehicles/", include("vehicles.urls")),
+
+    # garage_site/settings.py
+    LANGUAGE_CODE = 'fr-fr'
+    TIME_ZONE = 'Europe/Paris'
+
+[F] Templates
+- Lien dans l'en-tête et bloc extensible.
+
+    <!-- templates/home.html -->
+    <nav>
+      <a href="{% url 'vehicles:list' %}">Véhicules</a>
+      <a href="{% url 'logout' %}">Se déconnecter</a>
+    </nav>
+    {% block content %}{% endblock %}
+
+- Lien "Nouveau client" dans le formulaire véhicule.
+
+    <!-- templates/vehicles/form.html -->
+    {{ form.as_p }}
+    <input type="hidden" name="next" value="{{ request.path }}" />
+    <p>Pas de client ?
+      <a href="{% url 'vehicles:client_create' %}?next={{ request.path }}">Créer un nouveau client</a>
+    </p>
+
+- Formulaire client avec retour `next`.
+
+    <!-- templates/clients/form.html -->
+    {{ form.as_p }}
+    <input type="hidden" name="next" value="{{ next }}" />
+
+[G] Commande de données de démo — vehicles/management/commands/seed_demo.py
+- Remplit la base avec des clients et véhicules plausibles.
+
+    class Command(BaseCommand):
+        help = "Crée un inventaire de démonstration (clients et véhicules)"
+        def handle(self, *args, **options):
+            # création de 5 clients + N véhicules avec marques/modèles/immatriculations aléatoires
+            Vehicle.objects.create(...)
+
+
+==== COPIES COMPLÈTES DES FICHIERS PRINCIPAUX ====
+
+[Fichier] vehicles/models.py
+--------------------------------
+from django.db import models
+
+
+class Client(models.Model):
+    full_name = models.CharField("Nom complet", max_length=150)
+    email = models.EmailField("Email", blank=True)
+    phone = models.CharField("Téléphone", max_length=30, blank=True)
+
+    class Meta:
+        ordering = ["full_name"]
+
+    def __str__(self) -> str:
+        return self.full_name
+
+
+class Vehicle(models.Model):
+    make = models.CharField("Marque", max_length=100)
+    model = models.CharField("Modèle", max_length=100)
+    year = models.PositiveIntegerField("Année")
+    mileage_km = models.PositiveIntegerField("Kilométrage (km)", default=0)
+    price_eur = models.DecimalField("Prix (€)", max_digits=10, decimal_places=2)
+    registration_number = models.CharField(
+        "Immatriculation",
+        max_length=20,
+        unique=True,
+        help_text="Plaque d'immatriculation ou numéro d'identification",
+    )
+    client = models.ForeignKey(
+        Client,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="vehicles",
+    )
+    status = models.CharField(
+        "Statut",
+        max_length=20,
+        choices=[
+            ("available", "Disponible"),
+            ("sold", "Vendu"),
+            ("maintenance", "En maintenance"),
+        ],
+        default="available",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.make} {self.model} ({self.year})"
+
+
+[Fichier] vehicles/views.py
+--------------------------------
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.urls import reverse_lazy
+from django.views.generic import ListView, CreateView, UpdateView, DeleteView
+from .models import Vehicle, Client
+
+
+class VehicleListView(LoginRequiredMixin, ListView):
+    model = Vehicle
+    template_name = "vehicles/list.html"
+    context_object_name = "vehicles"
+
+
+class VehicleCreateView(LoginRequiredMixin, CreateView):
+    model = Vehicle
+    fields = [
+        "registration_number",
+        "make",
+        "model",
+        "year",
+        "mileage_km",
+        "price_eur",
+        "status",
+        "client",
+    ]
+    template_name = "vehicles/form.html"
+    success_url = reverse_lazy("vehicles:list")
+
+
+class VehicleUpdateView(LoginRequiredMixin, UpdateView):
+    model = Vehicle
+    fields = [
+        "registration_number",
+        "make",
+        "model",
+        "year",
+        "mileage_km",
+        "price_eur",
+        "status",
+        "client",
+    ]
+    template_name = "vehicles/form.html"
+    success_url = reverse_lazy("vehicles:list")
+
+
+class VehicleDeleteView(LoginRequiredMixin, DeleteView):
+    model = Vehicle
+    template_name = "vehicles/confirm_delete.html"
+    success_url = reverse_lazy("vehicles:list")
+
+
+class ClientCreateView(LoginRequiredMixin, CreateView):
+    model = Client
+    fields = ["full_name", "email", "phone"]
+    template_name = "clients/form.html"
+
+    def get_success_url(self):
+        next_url = self.request.GET.get("next") or self.request.POST.get("next")
+        return next_url or str(reverse_lazy("vehicles:create"))
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["next"] = self.request.GET.get("next") or self.request.POST.get("next") or ""
+        return context
+
+
+[Fichier] vehicles/urls.py
+--------------------------------
+from django.urls import path
+from . import views
+
+
+app_name = "vehicles"
+
+
+urlpatterns = [
+    path("", views.VehicleListView.as_view(), name="list"),
+    path("new/", views.VehicleCreateView.as_view(), name="create"),
+    path("<int:pk>/edit/", views.VehicleUpdateView.as_view(), name="update"),
+    path("<int:pk>/delete/", views.VehicleDeleteView.as_view(), name="delete"),
+    path("clients/new/", views.ClientCreateView.as_view(), name="client_create"),
+]
+
+
+[Fichier] garage_site/urls.py (extrait)
+--------------------------------
+from django.contrib import admin
+from django.urls import path, include
+from . import views
+
+urlpatterns = [
+    path("", views.home, name="home"),
+    path("accounts/", include("django.contrib.auth.urls")),
+    path("vehicles/", include("vehicles.urls")),
+    path("admin/", admin.site.urls),
+]
+
+
+[Fichier] garage_site/settings.py (extrait)
+--------------------------------
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+    "accounts",
+    "vehicles",
+]
+
+LANGUAGE_CODE = 'fr-fr'
+TIME_ZONE = 'Europe/Paris'
+
+
+[Fichier] templates/vehicles/list.html (extrait)
+--------------------------------
+{% extends "home.html" %}
+{% load static %}
+
+{% block content %}
+<div class="container" style="max-width: 1000px; margin: 2rem auto;">
+  <div style="display:flex; justify-content: space-between; align-items:center;">
+    <h2>Véhicules</h2>
+    <a href="{% url 'vehicles:create' %}" class="btn btn-primary">Ajouter</a>
+  </div>
+  <div style="margin-top: 1rem;">
+    {% if vehicles %}
+      <table class="table" style="width:100%;">
+        <thead>
+          <tr>
+            <th>Immatriculation</th><th>Marque</th><th>Modèle</th><th>Année</th>
+            <th>Kilométrage</th><th>Prix (€)</th><th>Statut</th><th>Client</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in vehicles %}
+          <tr>
+            <td>{{ v.registration_number }}</td>
+            <td>{{ v.make }}</td>
+            <td>{{ v.model }}</td>
+            <td>{{ v.year }}</td>
+            <td>{{ v.mileage_km|floatformat:0 }}</td>
+            <td>{{ v.price_eur }}</td>
+            <td>{{ v.get_status_display }}</td>
+            <td>{% if v.client %}{{ v.client.full_name }}{% else %}-{% endif %}</td>
+            <td style="text-align:right; white-space:nowrap;">
+              <a class="btn btn-sm" href="{% url 'vehicles:update' v.pk %}">Modifier</a>
+              <a class="btn btn-sm" href="{% url 'vehicles:delete' v.pk %}">Supprimer</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p>Aucun véhicule pour le moment.</p>
+    {% endif %}
+  </div>
+ </div>
+{% endblock %}
+
+
+[Fichier] templates/vehicles/form.html (extrait)
+--------------------------------
+{% extends "home.html" %}
+
+{% block content %}
+<div class="container" style="max-width: 640px; margin: 2rem auto;">
+  <h2 style="margin-bottom:1rem;">{{ view.object|default_if_none:'Nouveau véhicule' }}</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <input type="hidden" name="next" value="{{ request.path }}" />
+    <p>
+      Pas de client ?
+      <a href="{% url 'vehicles:client_create' %}?next={{ request.path }}">Créer un nouveau client</a>
+    </p>
+    <div style="display:flex; gap:.5rem;">
+      <button type="submit" class="btn btn-primary">Enregistrer</button>
+      <a href="{% url 'vehicles:list' %}" class="btn">Annuler</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+
+[Fichier] templates/clients/form.html (extrait)
+--------------------------------
+{% extends "home.html" %}
+
+{% block content %}
+<div class="container" style="max-width: 640px; margin: 2rem auto;">
+  <h2 style="margin-bottom:1rem;">Nouveau client</h2>
+  <form method="post">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <input type="hidden" name="next" value="{{ next }}" />
+    <div style="display:flex; gap:.5rem;">
+      <button type="submit" class="btn btn-primary">Enregistrer</button>
+      <a href="{{ next|default:request.META.HTTP_REFERER|default:'/' }}" class="btn">Annuler</a>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+
+[Fichier] vehicles/management/commands/seed_demo.py (extrait)
+--------------------------------
+import random
+from django.core.management.base import BaseCommand
+from vehicles.models import Vehicle, Client
+
+MAKES_MODELS = {
+    "Renault": ["Clio", "Megane", "Captur"],
+    "Peugeot": ["208", "308", "3008"],
+    "Citroën": ["C3", "C4", "C5 Aircross"],
+    "Toyota": ["Yaris", "Corolla", "C-HR"],
+    "Volkswagen": ["Polo", "Golf", "T-Roc"],
+}
+
+class Command(BaseCommand):
+    help = "Crée un inventaire de démonstration (clients et véhicules)"
+
+    def add_arguments(self, parser):
+        parser.add_argument("--vehicles", type=int, default=10, help="Nombre de véhicules à créer")
+
+    def handle(self, *args, **options):
+        num = options["vehicles"]
+        clients = []
+        for i in range(1, 6):
+            client, _ = Client.objects.get_or_create(
+                full_name=f"Client Démo {i}",
+                defaults={"email": f"client{i}@demo.local", "phone": f"06{random.randint(10000000, 99999999)}"},
+            )
+            clients.append(client)
+        created = 0
+        for _ in range(num):
+            make = random.choice(list(MAKES_MODELS.keys()))
+            model = random.choice(MAKES_MODELS[make])
+            year = random.randint(2012, 2024)
+            mileage = random.randint(20_000, 180_000)
+            price = random.randint(4_000, 35_000)
+            reg = f"{random.randint(100,999)}-ABC-{random.randint(10,99)}"
+            client = random.choice(clients + [None])
+            if Vehicle.objects.filter(registration_number=reg).exists():
+                continue
+            Vehicle.objects.create(
+                registration_number=reg,
+                make=make,
+                model=model,
+                year=year,
+                mileage_km=mileage,
+                price_eur=price,
+                status=random.choice(["available", "sold", "maintenance"]),
+                client=client,
+            )
+            created += 1
+        self.stdout.write(self.style.SUCCESS(f"Inventaire de démo créé: {created} véhicule(s)."))
+
+
+==== GUIDE DE REPÉRAGE (qui fait quoi et où c’est utilisé) ====
+
+Structure et rôles
+- garage_site/settings.py
+  - INSTALLED_APPS: active l’app `vehicles`.
+  - LANGUAGE_CODE/TIME_ZONE: francisation.
+- garage_site/urls.py
+  - `path("vehicles/", include("vehicles.urls"))`: branche toutes les routes véhicules.
+  - `path("accounts/", include("django.contrib.auth.urls"))`: pages d’auth (login/reset/etc.).
+- garage_site/views.py > `home`: page d’accueil protégée, sert de layout parent.
+- templates/home.html
+  - Layout de base (topbar, liens). Contient `{% block content %}` pour que les pages enfants injectent leur contenu.
+  - Lien “Véhicules” vers la liste.
+- templates/registration/login.html
+  - Page de connexion (utilise les URLs auth Django).
+
+Domaine Véhicules (app vehicles)
+- vehicles/models.py
+  - `Client`: entité client (nom/email/tel). Utilisée par l’admin, le formulaire client et associée au véhicule.
+  - `Vehicle`: entité véhicule (immatriculation unique, marque, modèle, etc.). Affichée en liste, éditée via CRUD et liée à un client.
+- vehicles/admin.py
+  - `VehicleAdmin`/`ClientAdmin`: colonnes, filtres, recherche dans l’admin Django.
+- vehicles/urls.py
+  - `""` → `VehicleListView`: liste des véhicules (url `/vehicles/`).
+  - `"new/"` → `VehicleCreateView`: création (url `/vehicles/new/`).
+  - `"<int:pk>/edit/"` → `VehicleUpdateView`: édition.
+  - `"<int:pk>/delete/"` → `VehicleDeleteView`: suppression.
+  - `"clients/new/"` → `ClientCreateView`: création rapide d’un client (retour au formulaire via `next`).
+- vehicles/views.py
+  - `VehicleListView`: récupère les `Vehicle` et rend `templates/vehicles/list.html`.
+  - `VehicleCreateView`/`VehicleUpdateView`: gèrent le formulaire `Vehicle` (champs listés dans `fields`), rend `templates/vehicles/form.html`.
+  - `VehicleDeleteView`: confirmation de suppression, rend `templates/vehicles/confirm_delete.html`.
+  - `ClientCreateView`: formulaire `Client` + gestion du paramètre `next` pour revenir au formulaire véhicule après création.
+
+Templates fonctionnels
+- templates/vehicles/list.html
+  - Tableau des véhicules (immatriculation, marque, modèle, année, km, prix, statut, client) + actions Modifier/Supprimer.
+- templates/vehicles/form.html
+  - Formulaire création/édition véhicule. Ajoute un lien “Créer un nouveau client” (ouvre `/vehicles/clients/new/?next=…`).
+  - Champ caché `next` pour permettre le retour.
+- templates/vehicles/confirm_delete.html
+  - Confirme la suppression d’un véhicule.
+- templates/clients/form.html
+  - Formulaire création client. Champs: nom/email/tel.
+  - Champ caché `next` (injecté par la vue) pour retourner vers le formulaire véhicule.
+
+Données de démonstration
+- vehicles/management/commands/seed_demo.py
+  - Commande `python manage.py seed_demo --vehicles N`.
+  - Crée 5 clients “Démo” puis N véhicules aléatoires (marques, modèles, années, prix, etc.).
+
+Flux utilisateur (pour se repérer)
+1) Connexion → `templates/registration/login.html` (URL `/accounts/login/`).
+2) Accueil → `templates/home.html` (lien “Véhicules”).
+3) Liste véhicules → `vehicles/urls.py` (route `""`) → `VehicleListView` → `templates/vehicles/list.html`.
+4) Ajouter véhicule → route `"new/"` → `VehicleCreateView` → `templates/vehicles/form.html`.
+   - Besoin d’un client ? lien “Créer un nouveau client” → `ClientCreateView` → `templates/clients/form.html` → retour via `next`.
+5) Modifier/Supprimer → routes `"<pk>/edit/"`, `"<pk>/delete/"`.
+
+Repères rapides (mots-clés)
+- “Immatriculation” → champ `registration_number` dans `Vehicle` (unique).
+- “Statut” → champ `status` dans `Vehicle` avec choix FR (Disponible/Vendu/En maintenance).
+- “Client” → FK optionnelle vers `Client` (peut être vide).
+- `next` → param/hidden pour revenir au formulaire précédent après création de client.
